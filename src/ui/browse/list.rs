@@ -146,7 +146,8 @@ impl Column {
         }
     }
 
-    /// The order clicking the header sorts by; only what's known for every file can sort.
+    /// The order clicking the header sorts by. What's measured of a file (its dimensions, length,
+    /// format or triangles) sorts too: files not measured yet are, and go last until they are.
     fn sort(self) -> Option<SortBy> {
         match self {
             Self::Name => Some(SortBy::Name),
@@ -154,7 +155,11 @@ impl Column {
             Self::Folder => Some(SortBy::Folder),
             Self::Size => Some(SortBy::Size),
             Self::Modified => Some(SortBy::Modified),
-            _ => None,
+            Self::Dimensions => Some(SortBy::Dimensions),
+            Self::Length => Some(SortBy::Length),
+            Self::Format => Some(SortBy::Format),
+            Self::Triangles => Some(SortBy::Triangles),
+            Self::Star | Self::Details | Self::Waveform | Self::Categories => None,
         }
     }
 

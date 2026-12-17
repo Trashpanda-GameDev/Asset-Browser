@@ -21,6 +21,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use crate::asset::AssetKind;
 use crate::audio::{SoundError, Waveform};
+use crate::facts::{Facts, ModelFacts, SoundFacts};
 use crate::imaging::{PictureError, Pixels};
 use crate::model::{ModelError, ModelInfo};
 use crate::storage::Part;
@@ -49,6 +50,28 @@ pub enum Preview {
     /// with a transparent background (`src_w` and `src_h` 0), or for a .blend the preview
     /// Blender saved (`src_w` × `src_h` its size).
     Model(Pixels, Arc<ModelInfo>),
+}
+
+impl Preview {
+    /// What the preview measured of its file.
+    pub fn facts(&self) -> Facts {
+        match self {
+            Self::Image(pixels) => Facts { dimensions: Some([pixels.src_w, pixels.src_h]), ..Facts::default() },
+            Self::Sound(waveform) => Facts {
+                sound: Some(SoundFacts {
+                    duration: waveform.duration,
+                    sample_rate: waveform.sample_rate,
+                    channels: waveform.channels,
+                }),
+                ..Facts::default()
+            },
+            // A model shown only by the preview its program saved has nothing counted.
+            Self::Model(_, info) => Facts {
+                model: info.geometry.then_some(ModelFacts { vertices: info.vertices, triangles: info.triangles }),
+                ..Facts::default()
+            },
+        }
+    }
 }
 
 /// Why a file has no preview. The message is what the user reads, and the cache keeps it with the

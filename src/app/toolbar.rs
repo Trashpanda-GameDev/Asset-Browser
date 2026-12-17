@@ -20,6 +20,7 @@ impl BrowserApp {
             mode_view: self.browsing.mode_view(),
             in_group_order: self.browsing.in_group_order(),
             shown: self.browsing.view.len(),
+            measuring: self.previews.unmeasured(),
             autoplay: self.playback.autoplay,
             display: self.browsing.display,
         };

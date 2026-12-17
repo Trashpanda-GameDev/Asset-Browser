@@ -119,6 +119,15 @@ fn mode_buttons(ui: &mut Ui, totals: Option<[u32; 3]>, current: Mode) -> Option<
     widgets::segmented(ui, ui.id().with("modes"), &segments, current.index()).map(|index| Mode::ALL[index])
 }
 
+/// What the search box finds, and the filters it takes (`library::Query`).
+const SEARCH_HELP: &str = "Finds every word in the file's name, folders and categories.\n\n\
+Filter on what's in the file too:\n\
+  length<4s    rate:44.1k    channels=1\n\
+  dim<=512x512    width>=1024    height:256\n\
+  tris:1k..5k    verts<500\n\
+  ext:png,jpg    size<2mb\n\n\
+Compare with < <= > >= =, or : for a value or a range (a..b).";
+
 /// Right to left: the settings, feedback, the preview pane, list or grid, and the search.
 fn view_buttons(ui: &mut Ui, args: &mut HeaderArgs<'_>, commands: &mut Vec<HeaderCommand>) {
     let settings_tip = keymap::tooltip(ui.ctx(), "Settings", Action::Settings);
@@ -147,7 +156,7 @@ fn view_buttons(ui: &mut Ui, args: &mut HeaderArgs<'_>, commands: &mut Vec<Heade
     }
     widgets::divider(ui);
     let width = (ui.available_width() - 8.0).clamp(140.0, 340.0);
-    if widgets::search_field(ui, args.query, width, args.focus_search) {
+    if widgets::search_field(ui, args.query, width, args.focus_search, SEARCH_HELP) {
         commands.push(HeaderCommand::Searched);
     }
 }

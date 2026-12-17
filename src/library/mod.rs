@@ -6,6 +6,7 @@
 
 mod build;
 mod paths;
+mod query;
 mod sort;
 
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use crate::asset::{AssetKind, KindSet};
 use crate::scan::ScannedFile;
 
 pub use paths::{add_root, folder_name, is_within, path_key, root_string};
+pub use query::Query;
 pub use sort::{Order, SortBy};
 
 /// One of the folders the library is made of.
@@ -311,6 +313,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::facts::FactTable;
 
     fn file(rel: &str, kind: AssetKind, size: u64, mtime: i64) -> ScannedFile {
         ScannedFile { rel: rel.to_owned(), kind, size, mtime }
@@ -340,20 +343,46 @@ mod tests {
         assert_eq!(names(&library, &all), ["rock.fbx", "boom.ogg", "hit.wav", "A.png", "b.png"]);
 
         let mut view = all.clone();
-        library.sort(&mut view, SortBy::Name, false);
+        library.sort(&mut view, SortBy::Name, false, &FactTable::default());
         assert_eq!(names(&library, &view), ["A.png", "b.png", "boom.ogg", "hit.wav", "rock.fbx"]);
-        library.sort(&mut view, SortBy::Size, true);
+        library.sort(&mut view, SortBy::Size, true, &FactTable::default());
         assert_eq!(
             names(&library, &view),
             ["rock.fbx", "b.png", "boom.ogg", "hit.wav", "A.png"],
             "ties stay in path order"
         );
-        library.sort(&mut view, SortBy::Type, false);
+        library.sort(&mut view, SortBy::Type, false, &FactTable::default());
         assert_eq!(names(&library, &view), ["rock.fbx", "boom.ogg", "A.png", "b.png", "hit.wav"]);
-        library.sort(&mut view, SortBy::Modified, true);
+        library.sort(&mut view, SortBy::Modified, true, &FactTable::default());
         assert_eq!(names(&library, &view), ["boom.ogg", "rock.fbx", "b.png", "hit.wav", "A.png"]);
-        library.sort(&mut view, SortBy::Folder, false);
+        library.sort(&mut view, SortBy::Folder, false, &FactTable::default());
         assert_eq!(view, all);
+    }
+
+    #[test]
+    fn sorts_by_what_is_measured_with_the_unknown_last() {
+        use crate::facts::{Facts, SoundFacts};
+        let library = library();
+        let key = |name: &str| library.entries.iter().find(|entry| entry.name() == name).unwrap().key;
+        let mut facts = FactTable::default();
+        facts.insert(key("A.png"), Facts { dimensions: Some([64, 64]), ..Facts::default() });
+        facts.insert(key("b.png"), Facts { dimensions: Some([32, 32]), ..Facts::default() });
+        let sound = |duration| Facts {
+            sound: Some(SoundFacts { duration, sample_rate: 44_100, channels: 1 }),
+            ..Facts::default()
+        };
+        facts.insert(key("hit.wav"), sound(0.4));
+
+        let mut view = library.filter(0, KindSet::ALL, "");
+        library.sort(&mut view, SortBy::Dimensions, true, &facts);
+        assert_eq!(names(&library, &view)[..2], ["A.png", "b.png"]);
+        library.sort(&mut view, SortBy::Dimensions, false, &facts);
+        assert_eq!(names(&library, &view)[..2], ["b.png", "A.png"]);
+        assert_eq!(names(&library, &view)[2..], ["rock.fbx", "boom.ogg", "hit.wav"], "the rest last, in library order");
+
+        library.sort(&mut view, SortBy::Length, true, &facts);
+        assert_eq!(names(&library, &view)[0], "hit.wav");
+        assert_eq!(names(&library, &view)[1], "rock.fbx", "boom.ogg isn't measured yet: last with the rest");
     }
 
     #[test]

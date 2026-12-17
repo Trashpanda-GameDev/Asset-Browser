@@ -3,14 +3,18 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
 
 use crate::asset::AssetKind;
 use crate::groups::{Membership, UNCATEGORIZED};
-use crate::library::{Order, SortBy};
+use crate::library::{Library, Order, Query, SortBy};
 use crate::ui::browse::BrowseOutput;
 use crate::ui::display::Display;
 use crate::ui::mode::{Layout as ViewLayout, Mode, ModeView};
 use crate::ui::organize::Targets;
+use crate::ui::previews::Previews;
 
 use super::BrowserApp;
 
@@ -36,7 +40,13 @@ pub(super) struct Browsing {
     pub(super) scroll_to_focus: bool,
     /// The backdrop behind pictures, and the 3D view's turntable and triangles.
     pub(super) display: Display,
+    /// When the view is next built again for the files measured since, while they come in.
+    measured_refresh: Option<Instant>,
 }
+
+/// How often the view is built again while files it's ordered or filtered by are measured: often
+/// enough to see them come in, seldom enough that the view holds still to be read.
+const MEASURED_REFRESH: Duration = Duration::from_millis(500);
 
 impl Default for Browsing {
     fn default() -> Self {
@@ -54,6 +64,7 @@ impl Default for Browsing {
             scroll: (0.0, 0.0),
             scroll_to_focus: false,
             display: Display::default(),
+            measured_refresh: None,
         }
     }
 }
@@ -91,6 +102,13 @@ impl Browsing {
             Order::starting(sort)
         };
         self.set_order(order);
+    }
+
+    /// Whether the view is ordered or filtered by what's measured of the files, so it changes as
+    /// more are measured.
+    fn by_measures(&self) -> bool {
+        let order = self.mode_view().order(self.in_group_order());
+        order.by.measures().is_some() || Query::parse(&self.query).measures().next().is_some()
     }
 
     pub(super) fn in_group_order(&self) -> bool {
@@ -153,19 +171,37 @@ impl BrowserApp {
         self.browsing.view_dirty = true;
     }
 
+    /// Files measured since the view was built: builds it again, now and then, when it's ordered
+    /// or filtered by what's measured.
+    pub(super) fn refresh_measured(&mut self, ctx: &egui::Context) {
+        let browsing = &mut self.browsing;
+        if self.previews.take_new_facts() && browsing.measured_refresh.is_none() && browsing.by_measures() {
+            browsing.measured_refresh = Some(Instant::now() + MEASURED_REFRESH);
+        }
+        let Some(due) = browsing.measured_refresh else { return };
+        let now = Instant::now();
+        if now >= due {
+            browsing.measured_refresh = None;
+            browsing.view_dirty = true;
+        } else {
+            ctx.request_repaint_after(due - now);
+        }
+    }
+
     pub(super) fn rebuild_view(&mut self) {
         self.browsing.view_dirty = false;
         let follow_focus = std::mem::take(&mut self.browsing.follow_focus);
         let Some(library) = &self.library else {
             self.browsing.view.clear();
+            self.previews.measure(Vec::new());
             return;
         };
         if self.browsing.selected_dir as usize >= library.dirs().len() {
             self.browsing.selected_dir = library.home();
         }
         let in_group_order = self.browsing.in_group_order();
-        let query = self.browsing.query.to_lowercase();
-        let words: Vec<&str> = query.split_whitespace().collect();
+        let query = Query::parse(&self.browsing.query);
+        let words: Vec<&str> = query.words().collect();
         let (groups, membership) = (&self.organizing.groups, &self.organizing.membership);
         let by_category = |index: u32, word: &str| membership.category_matches(groups, index, word);
         let kinds = self.browsing.mode.kinds();
@@ -185,11 +221,10 @@ impl BrowserApp {
                 }
                 view
             }
-            None => library.filter_with(self.browsing.selected_dir, kinds, &query, by_category),
+            None => library.filter_with(self.browsing.selected_dir, kinds, &words.join(" "), by_category),
         };
-        if !(in_group_order && sort == SortBy::Added) {
-            library.sort(&mut view, sort, descending);
-        }
+        let order = (!(in_group_order && sort == SortBy::Added)).then_some(Order { by: sort, descending });
+        self.previews.measure(filter_and_order(library, &self.previews, &query, &mut view, order));
         let mut focus_moved = None;
         if !mode_view.selection.is_empty() {
             let shown: HashSet<u32> = view.iter().copied().collect();
@@ -307,8 +342,9 @@ impl BrowserApp {
         let entry = library.entry(index);
         let (kind, dir) = (entry.kind, entry.dir);
         let in_folder = library.dir_chain(dir).contains(&self.browsing.selected_dir);
-        let query = self.browsing.query.to_lowercase();
-        let matches = query.split_whitespace().all(|word| entry.lower.contains(word));
+        let query = Query::parse(&self.browsing.query);
+        let matches =
+            query.words().all(|word| entry.lower.contains(word)) && query.accepts(entry, self.previews.facts());
         if !self.browsing.mode.kinds().contains(kind) {
             self.set_mode(Mode::ALL.into_iter().find(|mode| mode.kind() == Some(kind)).unwrap_or(Mode::All));
         }
@@ -322,4 +358,38 @@ impl BrowserApp {
         self.browsing.mode_view_mut().selection.only(index);
         self.browsing.scroll_to_focus = true;
     }
+}
+
+/// Keeps the files in `view` that pass the query's filters and puts them in `order` (`None` keeps
+/// them as they are); returns those still to be measured before it's known whether they pass, or
+/// where they go.
+fn filter_and_order(
+    library: &Library,
+    previews: &Previews,
+    query: &Query,
+    view: &mut Vec<u32>,
+    order: Option<Order>,
+) -> Vec<u32> {
+    let mut unmeasured = Vec::new();
+    if query.has_filters() {
+        view.retain(|&index| {
+            let entry = library.entry(index);
+            if query.accepts(entry, previews.facts()) {
+                return true;
+            }
+            if query.might_accept(entry) && !previews.is_measured(entry) {
+                unmeasured.push(index);
+            }
+            false
+        });
+    }
+    let Some(Order { by, descending }) = order else { return unmeasured };
+    if let Some((measure, _)) = by.measures() {
+        unmeasured.extend(view.iter().copied().filter(|&index| {
+            let entry = library.entry(index);
+            entry.kind == measure.kind() && !previews.is_measured(entry)
+        }));
+    }
+    library.sort(view, by, descending, previews.facts());
+    unmeasured
 }

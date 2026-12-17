@@ -24,7 +24,8 @@ Work goes on the `dev` branch and into `main` with a pull request; releases are 
 | `src/scan.rs` | Parallel folder walk; which files count as assets |
 | `src/rescan.rs` | Scanning some of the library's folders again, saving their index, and building the library anew |
 | `src/watch.rs` | Told by the OS when the library's folders change, to rescan them once the changes settle |
-| `src/library/` | The library's folders: its files and one folder tree over all of them, filtering (`mod.rs`), building it from a scan (`build.rs`), ordering (`sort.rs`), how paths are compared (`paths.rs`) |
+| `src/library/` | The library's folders: its files and one folder tree over all of them, filtering (`mod.rs`), the search's words and filters (`query.rs`), building it from a scan (`build.rs`), ordering (`sort.rs`), how paths are compared (`paths.rs`) |
+| `src/facts.rs` | What's measured of each file (a picture's size, a sound's length and format, a model's counts), kept for the whole library to sort and filter by |
 | `src/paths.rs` | Where the cache, the user's own data and the log are kept (`ASSET_BROWSER_HOME` moves all three) |
 | `src/db.rs` | SQLite: opening a file, transactions, the tables of both files, the user data file's migrations; the library's folders, settings |
 | `src/folder_index.rs` | What the last scan found in each folder, kept in the cache so the library opens at once |
@@ -55,7 +56,7 @@ Work goes on the `dev` branch and into `main` with a pull request; releases are 
 | `src/ui/folders.rs` | The folder tree and the list of the library's folders |
 | `src/ui/organize/` | Favorites, collections and categories: what's asked of them and dragging (`mod.rs`), the sidebar (`sidebar.rs`), an asset's groups in its menu and the pane (`asset_groups.rs`) |
 | `src/ui/sheet_view/` | The pane's player for sprite sheets and GIFs (`mod.rs`), and its controls and grid (`controls.rs`) |
-| `src/ui/previews.rs` | Thumbnails on the GPU, waveforms and model facts the window has |
+| `src/ui/previews.rs` | Thumbnails on the GPU, waveforms and model facts the window has, what's measured of each file, and files to measure for an order or a filter |
 | `src/ui/theme.rs`, `widgets.rs`, `format.rs` | Colours, fonts and icons; the hand-drawn controls; numbers and dates |
 | `src/platform.rs` | Open / show in file manager, the Recycle Bin, the title bar's colours, the process's memory: the only per-OS code |
 | `src/deletion.rs` | Deleting to the Recycle Bin on its own thread, and which files actually went |

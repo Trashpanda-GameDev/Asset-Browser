@@ -67,9 +67,12 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Ole",
+    "Win32_System_SystemServices",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
 ] }
+# `windows`'s own, which its `implement` macro needs by name: the drag's drop source.
+windows-core = "0.62"
 
 [dev-dependencies]
 # The version wgpu uses: checks the 3D view's shader in tests, without a GPU.

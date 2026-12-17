@@ -17,6 +17,7 @@ const LAYERS: [(&str, &[&str]); 5] = [
         &[
             "asset",
             "library",
+            "facts",
             "scan",
             "groups",
             "sheets",
