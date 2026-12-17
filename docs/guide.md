@@ -34,6 +34,20 @@ updating, uninstalling or deleting the portable folder leaves them alone.
   settle (after 0.75 s of quiet, or every 4 s during a long copy). Reads and files that aren't assets don't count.
 - **Filtering:** the left panel filters by folder (including everything below it). The search box matches every word
   against the file's path in its folder and its categories, so folder names work too.
+- **Filtering on what's in the file:** the search box also takes filters, alone or with words, all of which have to
+  match (hover over the box for a reminder):
+
+  | Filter | Finds |
+  |---|---|
+  | `length<4s`, `length:1.5s..3s`, `rate:44.1k`, `channels=1` | Sounds by length (`ms`, `s`, `m` or `1:30`), sample rate, channels |
+  | `dim<=512x512`, `dim:256`, `width>=1024`, `height<64` | Pictures by size in pixels (`dim:256` is 256 × 256) |
+  | `tris:1k..5k`, `verts<500` | Models by triangles (`polys` and `faces` work too) or vertices |
+  | `ext:png,jpg`, `size<2mb` | Files by extension or by size on disk |
+
+  Compare with `<`, `<=`, `>`, `>=` or `=`, or `:` for a value or a range (`a..b`, either end left open). A filter on
+  one kind's measure shows only that kind. What's in a file is known once its preview has been made: files not
+  previewed yet are read in the background, the toolbar counts them down as **measuring**, and they join in as
+  they're done.
 
 ## Browsing
 
@@ -41,7 +55,9 @@ updating, uninstalling or deleting the portable folder leaves them alone.
   shows only its kind, counts only its kind in the folder tree, and remembers its own layout, tile size, order and
   selection.
 - **Grid or list**, top right. The list's columns follow the mode: sizes for images; a waveform, length and format for
-  sounds; triangle counts for models. Click a column header to sort, or use the order menu above the assets.
+  sounds; triangle counts for models. Click a column header to sort, and again to turn the order round, or use the
+  order menu above the assets. Images also sort by dimensions, sounds by length and format, models by triangles:
+  files not measured yet are read in the background and go last until they are.
 
 ![The Sounds mode as a list, with waveforms](images/sounds.png)
 

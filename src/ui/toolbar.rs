@@ -26,6 +26,8 @@ pub struct ToolbarArgs<'a> {
     pub in_group_order: bool,
     /// How many assets are shown.
     pub shown: usize,
+    /// Files still to be measured before the order or the search's filters are complete.
+    pub measuring: usize,
     pub autoplay: bool,
     pub display: Display,
 }
@@ -128,6 +130,14 @@ fn counts(ui: &mut Ui, args: &ToolbarArgs<'_>) -> Option<ToolbarCommand> {
         count.push_str(&format!(" · {} outside {outside}", grouped(elsewhere)));
     }
     ui.label(RichText::new(count).size(theme::size::CAPTION).color(theme::TEXT_FAINT));
+    if args.measuring > 0 {
+        ui.add_space(6.0);
+        let text = format!("{}  measuring {}", icon::HOURGLASS_MEDIUM, grouped(args.measuring));
+        ui.label(RichText::new(text).size(theme::size::CAPTION).color(theme::TEXT_FAINT)).on_hover_text(
+            "Files whose size, length or counts aren't known yet are being read, for the order or the search. \
+             They join in as they're done.",
+        );
+    }
     let id = args.group.filter(|_| missing > 0)?;
     ui.add_space(6.0);
     let text = RichText::new(format!("{}  {} missing", icon::WARNING, grouped(missing)))
@@ -151,17 +161,20 @@ fn view_options(ui: &mut Ui, args: &ToolbarArgs<'_>, commands: &mut Vec<ToolbarC
         }
         ui.label(RichText::new(icon::SQUARES_FOUR).size(theme::size::MEDIUM).color(theme::TEXT_FAINT));
     }
-    if let Some(order) = order_menu(ui, view, args.in_group_order) {
+    if let Some(order) = order_menu(ui, args.mode, view, args.in_group_order) {
         commands.push(ToolbarCommand::Order(order));
     }
     commands.extend(mode_options(ui, args));
 }
 
-/// What the assets are ordered by, and which way; what was picked.
-fn order_menu(ui: &mut Ui, view: &ModeView, in_group: bool) -> Option<Order> {
+/// What the assets are ordered by, and which way; what was picked. A mode for one kind also
+/// offers the orders by what's measured of that kind.
+fn order_menu(ui: &mut Ui, mode: Mode, view: &ModeView, in_group: bool) -> Option<Order> {
     let Order { by: sort, descending } = view.order(in_group);
     let arrow = if descending { icon::SORT_DESCENDING } else { icon::SORT_ASCENDING };
-    let options: &[SortBy] = if in_group { &SortBy::IN_GROUPS } else { &SortBy::ALL };
+    let common: &[SortBy] = if in_group { &SortBy::IN_GROUPS } else { &SortBy::ALL };
+    let measured = mode.kind().map_or(&[][..], SortBy::measured);
+    let options = common.iter().chain(measured);
     let mut picked = None;
     let menu = ui.menu_button(format!("{arrow}  {}", sort.label()), |ui| {
         ui.set_min_width(150.0);

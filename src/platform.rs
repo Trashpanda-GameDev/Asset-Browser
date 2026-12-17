@@ -126,20 +126,23 @@ pub fn drag_files_out(window: &impl raw_window_handle::HasWindowHandle, paths: &
 }
 
 /// Dragging files out with the shell's own data object for them, the one Explorer drags: other
-/// apps get the files as from Explorer, with their thumbnails.
+/// apps get the files as from Explorer, with their thumbnails. The drag itself is OLE's, with a
+/// drop source of our own, so copying is all a drop can do.
 #[cfg(target_os = "windows")]
 mod shell_drag {
     use std::path::Path;
 
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
-    use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
+    use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, S_OK};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject};
+    use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DoDragDrop, IDropSource, IDropSource_Impl};
+    use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
-        BHID_DataObject, IShellItemArray, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+        BHID_DataObject, CLSID_DragDropHelper, IDragSourceHelper, IShellItemArray, SHCreateShellItemArrayFromIDLists,
+        SHParseDisplayName,
     };
-    use windows::core::{HSTRING, Result};
+    use windows::core::{BOOL, HRESULT, HSTRING, Result, implement};
 
     pub(super) fn drag(window: &impl HasWindowHandle, paths: &[&Path]) -> Result<()> {
         let Ok(handle) = window.window_handle() else { return Ok(()) };
@@ -150,10 +153,49 @@ mod shell_drag {
         let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&ids.as_const()) }?;
         // SAFETY: a COM call on a live object.
         let data: IDataObject = unsafe { items.BindToHandler(None::<&IBindCtx>, &BHID_DataObject) }?;
-        // Copy only: a drop on the same drive would otherwise move the files out of their folder.
-        // SAFETY: the window is ours and outlives the drag; with no drop source the shell's is used.
-        unsafe { SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY) }?;
-        Ok(())
+        drag_image(hwnd, &data);
+        let source: IDropSource = CopyOnly.into();
+        let mut effect = DROPEFFECT::default();
+        // Copy is the only effect offered, so no drop target can move the files out of the
+        // library's folders, whatever it would do by default (Explorer moves files dropped on
+        // the same drive). The shell's own SHDoDragDrop, used before, let Explorer move them.
+        // SAFETY: the data object and the drop source are alive for the whole drag, which
+        // returns once it's over; `effect` outlives the call.
+        unsafe { DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect) }.ok()
+    }
+
+    /// The picture that follows the pointer: the shell makes one for its own data object. Without
+    /// it the files are still dragged, so a failure only leaves the pointer bare.
+    fn drag_image(hwnd: HWND, data: &IDataObject) {
+        // SAFETY: creating the shell's helper object, which is released when dropped.
+        let helper: Result<IDragSourceHelper> =
+            unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) };
+        if let Ok(helper) = helper {
+            // Not drawn by the window, so the shell's picture of the files is used.
+            // SAFETY: the window is ours and the data object is alive.
+            let _ = unsafe { helper.InitializeFromWindow(Some(hwnd), None, data) };
+        }
+    }
+
+    /// Ends the drag when the button is let go (a drop) or Esc is pressed, with the system's
+    /// pointers.
+    #[implement(IDropSource)]
+    struct CopyOnly;
+
+    impl IDropSource_Impl for CopyOnly_Impl {
+        fn QueryContinueDrag(&self, escape_pressed: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if escape_pressed.as_bool() {
+                DRAGDROP_S_CANCEL
+            } else if keys.0 & MK_LBUTTON.0 == 0 {
+                DRAGDROP_S_DROP
+            } else {
+                S_OK
+            }
+        }
+
+        fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
     }
 
     /// The shell's ids for the files, freed when dropped.
