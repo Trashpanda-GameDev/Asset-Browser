@@ -1,10 +1,15 @@
 # Tests and publishes a release of the Windows app. It's the only workflow, and it runs for releases
-# only: the "Release 0.2.1" commit that `npm run deploy` on main (scripts/deploy.mjs) pushes together
-# with its tag, v0.2.1, after it has
+# only: a push to main that brings a version with no release yet. That's either
+#   - the "Release 0.2.1" commit that `npm run deploy` on main (scripts/deploy.mjs) pushes together
+#     with its tag, v0.2.1; or
+#   - the merge of a pull request with that commit, made on a branch by `npm run deploy -- --branch`
+#     (from a chat with Claude, say, which can't push to main). This run makes the tag, on the merge.
+# Either way, the release commit has
 #   1. renamed "## Unreleased" in CHANGELOG.md to the version and date ("## 0.2.1 – 13 Oct 2026"):
 #      those are the release's notes, and what the app shows as "What's new";
 #   2. set `version` in Cargo.toml and Cargo.lock (the build below is --locked).
-# Other pushes and pull requests run nothing (a merge that changes Cargo.toml shows as a skipped run).
+# Other pushes and pull requests run nothing: a merge that changes Cargo.toml without a new version
+# (a dependency, say) finds its version's tag on an earlier commit, and stops at the first job.
 #
 # The tests run on Windows: for now it's the only system the app is made for (macOS and Linux aren't
 # supported, so they aren't tested either), and a failure stops the release before anything is
@@ -43,8 +48,43 @@ env:
   REPO_URL: ${{ github.server_url }}/${{ github.repository }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version, and whether it's released already
+        id: version
+        shell: bash
+        run: |
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            echo "Asset Browser $version: built and packed, not published."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The commit an annotated tag points at is its "^{}" line; a lightweight tag has only its own.
+          tagged=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+          if [[ -z "$tagged" ]]; then
+            echo "Asset Browser $version has no tag yet: released from this commit, which gets $tag."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$tagged" == "$GITHUB_SHA" ]]; then
+            echo "Asset Browser $version, tagged $tag on this commit by npm run deploy: released."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$tag is on an earlier commit: $version is out already, and this push isn't a release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release ')
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -59,7 +99,7 @@ jobs:
       - run: cargo test --locked
 
   windows:
-    needs: test
+    needs: [version, test]
     runs-on: windows-latest
     permissions:
       # To publish the release.
@@ -70,19 +110,14 @@ jobs:
       - name: Version
         id: version
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          # Windows checkouts have CRLF line endings.
-          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
-          tag="v$version"
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            # npm run deploy pushes the release commit and its tag together, so the tag is here.
-            if ! git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag" ||
-              [[ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]]; then
-              echo "::error::This commit isn't tagged $tag. Release with npm run deploy, which pushes both."
-              exit 1
-            fi
-          fi
-          # The packer has to be the version of the velopack crate the app is built with.
+          version="$VERSION"
+          tag="$TAG"
+          # The packer has to be the version of the velopack crate the app is built with. Windows
+          # checkouts have CRLF line endings.
           vpk=$(tr -d '\r' < Cargo.lock | sed -n '/^name = "velopack"$/{n;s/^version = "\(.*\)"$/\1/p}')
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -140,7 +175,16 @@ jobs:
       - name: Publish
         if: github.event_name == 'push'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
+          # A release merged from a pull request has no tag yet: it goes on the commit this run built,
+          # not on wherever main is by the time the release is made.
+          if [[ -z "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            echo "Tagged $TAG on $GITHUB_SHA."
+          fi
           vpk upload github --repoUrl "$REPO_URL" --token "${{ secrets.GITHUB_TOKEN }}" -o target/velopack \
             --publish --tag "${{ steps.version.outputs.tag }}" \
             --releaseName "Asset Browser ${{ steps.version.outputs.version }}"

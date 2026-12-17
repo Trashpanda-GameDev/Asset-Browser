@@ -32,6 +32,23 @@ both moved on, the tag exists or there are no notes; a `main` that's only behind
 Don't make the release on GitHub's website (**Draft a new release**): the workflow makes it, and fails if the tag has
 one already.
 
+## Releasing with a pull request
+
+Where `main` can't be pushed to, as from a chat with Claude, the release goes into `main` by a pull request instead,
+and the workflow makes the tag:
+
+```
+git switch -c release-0.2.5 origin/dev
+npm run deploy -- --branch
+```
+
+It checks the same things and asks the same way (`minor`, `major`, a version and `--dry-run` work too), but makes
+the release commit on the branch you're on and pushes only that branch, with no tag. The branch has to have all of
+GitHub's `main` already, so the pull request merges as it is. Then open a pull request from it into `main` and merge
+it with a merge commit: the merge brings a version that has no tag yet, so the workflow tests it, tags the merge
+`v0.2.5`, and builds and publishes it, as for `npm run deploy`. Merge `main` into `dev` afterwards, so the renamed
+notes are there too.
+
 ## The feedback key
 
 The app's **Feedback** button sends reports as issues in this repository, with a key the release build carries. The
@@ -65,9 +82,12 @@ either:
 
 ## The workflow
 
-`.github/workflows/release.yml` is the only workflow, and it runs only for a release: the "Release 0.2.1" commit that
-`npm run deploy` pushes to `main` with its tag. Other pushes and pull requests run nothing (a merge that changes
-`Cargo.toml` shows as a skipped run). It tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app
+`.github/workflows/release.yml` is the only workflow, and it runs only for a release: a push to `main` that brings a
+version with no release yet. That's the "Release 0.2.1" commit that `npm run deploy` pushes to `main` with its tag,
+or the merge of a pull request made with `npm run deploy -- --branch`, which the workflow tags itself. Its first job
+reads the version in `Cargo.toml` and looks for its tag: none yet, or on this very commit, is a release; on an earlier
+commit, the version is out already and nothing else runs. Other pushes and pull requests run nothing (a merge that
+changes `Cargo.toml` without a new version shows as a skipped run). It tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app
 is made for at the moment, then builds the app, packs it with [Velopack](https://velopack.io) into the setup program,
 the portable zip and the update packages (with a smaller delta from the last release), and publishes them as a GitHub
 release, under the tag, with the version's notes from `CHANGELOG.md`. A failing test, or a commit without its tag,
