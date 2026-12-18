@@ -4,8 +4,13 @@ How a new version gets to the people using the app. [Back to the README](../READ
 
 ## Making a release
 
+A release goes out when its tag is pushed, or when its commit is pushed to the `release` branch, as in Git Raccoon.
 What's new goes in [`CHANGELOG.md`](../CHANGELOG.md) as it's made, under **Unreleased**, written for the people using
-the app. To release it, merge `dev` into `main`, then on `main` (with [Node.js](https://nodejs.org) 18 or later):
+the app. To release it, the version and its notes go in a commit on `main`, then the tag or `release` starts it.
+
+### With `npm run deploy`
+
+Merge `dev` into `main`, then on `main` (with [Node.js](https://nodejs.org) 18 or later):
 
 ```
 git switch main
@@ -20,7 +25,7 @@ shows them). Then `scripts/deploy.mjs`:
 1. renames `## Unreleased` in `CHANGELOG.md` to the version and today's date (`## 0.2.1 – 13 Oct 2026`): the
    release's notes, and the app's "What's new";
 2. sets the version in `Cargo.toml` and `Cargo.lock` (the release builds with `--locked`, so both need it);
-3. commits that as "Release 0.2.1" on `main`, tags it `v0.2.1` and pushes both, which starts the release;
+3. commits that as "Release 0.2.1" on `main`, tags it `v0.2.1` and pushes both: the tag starts the release;
 4. moves `dev` up to `main` if it has nothing `main` doesn't, so the renamed notes are there too (push it when you
    like). Otherwise merge `main` into `dev` before carrying on, or the next merge conflicts over the renamed
    heading.
@@ -29,35 +34,12 @@ It stops before changing anything if it isn't on `main`, there are uncommitted c
 both moved on, the tag exists or there are no notes; a `main` that's only behind is brought up to date first, as
 `git pull` would. If GitHub turns the push down, `main` is put back as it was.
 
-Don't make the release on GitHub's website (**Draft a new release**): the workflow makes it, and fails if the tag has
-one already.
+### By hand
 
-## Releasing with a pull request
-
-Where `main` can't be pushed to, as from a chat with Claude, the release goes into `main` by a pull request instead,
-and the workflow makes the tag:
-
-```
-git switch -c release-0.2.5 origin/dev
-npm run deploy -- --branch
-```
-
-It checks the same things and asks the same way (`minor`, `major`, a version and `--dry-run` work too), but makes
-the release commit on the branch you're on and pushes only that branch, with no tag. The branch has to have all of
-GitHub's `main` already, so the pull request merges as it is. Then open a pull request from it into `main` and merge
-it with a merge commit: the merge brings a version that has no tag yet, so the workflow tests it, tags the merge
-`v0.2.5`, and builds and publishes it, as for `npm run deploy`. Merge `main` into `dev` afterwards, so the renamed
-notes are there too.
-
-## Releasing with a tag or the `release` branch
-
-As in Git Raccoon, a version can also go out by pushing its tag or by pushing to the `release` branch, with the
-version and its notes in an ordinary commit:
-
-1. On `main` (or a branch that's been merged into it), rename `## Unreleased` in `CHANGELOG.md` to the version and
-   today's date (`## 0.2.6 – 18 Dec 2026`), set the version in `Cargo.toml`, run `cargo update --workspace` so
-   `Cargo.lock` has it too, and commit the three files.
-2. Push its tag, or push the commit to `release`:
+1. On `main`, rename `## Unreleased` in `CHANGELOG.md` to the version and today's date (`## 0.2.6 – 18 Dec 2026`),
+   set the version in `Cargo.toml`, run `cargo update --workspace` so `Cargo.lock` has it too, and commit the three
+   files.
+2. Push the tag, or push the commit to `release`:
 
    ```
    git tag v0.2.6
@@ -68,11 +50,38 @@ version and its notes in an ordinary commit:
    git push origin main:release
    ```
 
-   The tag has to match the version in `Cargo.toml`. From `release`, the workflow makes the tag on that commit itself.
+   The tag has to match the version in `Cargo.toml`. From `release`, the workflow makes the tag on that commit.
 
-Both refuse a version that's out already. To try a build first, push to `try-release` (`git push origin
-main:try-release`) or run the workflow by hand: it tests, builds and packs without publishing, and keeps the files with
-the run. Merge `main` into `dev` afterwards, as after any release, so the renamed notes are there too.
+### From a chat with Claude, or anywhere `main` can't be pushed to
+
+A chat with Claude can open and merge pull requests, but not push to `main` or `release`, or push tags. So the
+release commit goes in by pull requests:
+
+1. `npm run deploy -- --branch`, on a branch with all of GitHub's `main` (Claude's own, from `dev`): it checks and
+   asks the same way (`minor`, `major`, a version and `--dry-run` work too), but makes the release commit on that
+   branch and pushes only the branch, with no tag.
+2. A pull request from that branch into `main`, merged.
+3. A pull request from `main` into `release`, merged: that's a push to `release`, which starts the release, and the
+   workflow tags the merge.
+
+The `release` branch has to be there for the last pull request: make it once with `git push origin main:release`
+(which releases `main`'s version if it isn't out yet; one that is, fails at the first step and changes nothing).
+
+### Trying it first, and after it
+
+To try a build first, push to `try-release` (`git push origin main:try-release`) or run the workflow by hand
+(**Actions**, **Release**, **Run workflow**, on any branch): it tests, builds and packs without publishing, and keeps
+the files with the run.
+
+Every way refuses a version that's out already, and a tag that doesn't match `Cargo.toml`. Merge `main` into `dev`
+after a release, so the renamed notes are there too. Don't make the release on GitHub's website (**Draft a new
+release**): the workflow makes it, and fails if the tag has one already.
+
+## Checks on pull requests
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`, on Windows: `cargo fmt --check`,
+clippy's lints as errors, and every test, as a release does. On `main` it also makes the build caches the release
+workflow reads, and keeps the newest two of each.
 
 ## The feedback key
 
@@ -94,40 +103,34 @@ A new token in the secret goes out with the next release.
 
 ## The ruleset for `main`
 
-The push goes straight to `main`, so the ruleset for `main` (**Settings**, **Rules**, **Rulesets**) has to let it
-through. Turn off **Require status checks to pass** either way, since those checks don't run any more, and then
-either:
+`npm run deploy` pushes straight to `main`, so the ruleset for `main` (**Settings**, **Rules**, **Rulesets**) has to
+let that through: either turn off **Require a pull request before merging**, keeping **Restrict deletions** and
+**Block force pushes**, or add **Repository admin** to the bypass list as **Always allow** (*For pull requests only*
+doesn't cover a push). GitHub then answers the push with "Bypassed rule violations for refs/heads/main", which is
+expected. A bypass covers every rule in its ruleset, deletions and force pushes too, so to keep those blocked for you
+as well, put them in a second ruleset for `main` with nothing on its bypass list. Since pull requests are checked now
+(`ci.yml`), **Require status checks to pass** can ask for "Windows (format, lints and tests)", which the bypass also
+lets `npm run deploy` past. Releasing by hand or from a chat needs none of this.
 
-- turn off **Require a pull request before merging** too, keeping **Restrict deletions** and **Block force
-  pushes**; or
-- add **Repository admin** to the bypass list as **Always allow** (*For pull requests only* doesn't cover a push).
-  GitHub then answers the push with "Bypassed rule violations for refs/heads/main", which is expected. A bypass
-  covers every rule in its ruleset, deletions and force pushes too, so to keep those blocked for you as well, put
-  them in a second ruleset for `main` with nothing on its bypass list.
+## The workflows
 
-## The workflow
+`.github/workflows/release.yml` publishes a release. It runs for a pushed `v*` tag and for pushes to `release` (both
+publish) and to `try-release` (which doesn't), and when run by hand. Its first job reads the version in
+`Cargo.toml` and fails if a pushed tag doesn't match it, if it's out already, or if its tag is on another commit
+without a release. Then it tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app is made for
+at the moment, builds the app, packs it with [Velopack](https://velopack.io) into the setup program, the portable zip
+and the update packages (with a smaller delta from the last release), and publishes them as a GitHub release, under
+the tag, with the version's notes from `CHANGELOG.md`; from `release`, it makes the tag first, on the commit it
+built. A failing test, or a missing section in `CHANGELOG.md`, stops it before anything is published. Run by hand or
+from `try-release`, the files are kept with the run.
 
-`.github/workflows/release.yml` is the only workflow. It publishes a version that has no release yet, from a push of
-its tag, a push to `release`, or a push to `main` that brings it: the "Release 0.2.1" commit that `npm run deploy`
-pushes with its tag, or the merge of a pull request made with `npm run deploy -- --branch`. Where the commit has no
-tag yet, the workflow tags it. Its first job reads the version in `Cargo.toml`, and stops the run if that version is
-out already: a push to `main` without a new version (most merges) shows as a run that stopped at its first job, and
-so does the tag's own run after `npm run deploy`, since its push to `main` is released first (runs take turns). A push
-of the tag or to `release` with a version that's out already fails, to say so, as does a tag that doesn't match
-`Cargo.toml`. A push to `try-release` tests, builds and packs without publishing. Pull requests run nothing. It tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app
-is made for at the moment, then builds the app, packs it with [Velopack](https://velopack.io) into the setup program,
-the portable zip and the update packages (with a smaller delta from the last release), and publishes them as a GitHub
-release, under the tag, with the version's notes from `CHANGELOG.md`. A failing test, or a missing section in
-`CHANGELOG.md`, stops it before anything is published. To test, build and pack without publishing, run it by hand on
-any branch (**Actions**, **Release**, **Run workflow**) or push to `try-release`: the files are kept with the run.
-
-The builds are cached on `main`: a run can only use caches made on its own branch or tag, or on `main`, so only
-releases from `main` save caches (releases from a tag or `release` use them but don't save), and only when the
-dependencies or Rust have changed, since the app's version isn't part of a cache's name. After each release, the
-workflow keeps the newest two caches of each job, that release's and the one before, and deletes the rest, so they
-take about 6 GB at most of the repository's 10 GB. With a cache, a release should take about 10 to 15 minutes;
-without one, 20 to 30. GitHub deletes caches that haven't been used for 7 days, so a release more than a week after
-the last one starts without.
+`.github/workflows/ci.yml` checks pull requests and pushes to `main` (see above). It also makes the build caches: a
+run can only use caches made on its own branch or tag, or on `main`, so a release from a tag or `release` couldn't
+use one it made itself. On `main`, CI saves the tests' cache and a release build's, under keys the release workflow
+reads, only when the dependencies or Rust have changed (the app's version isn't part of a cache's name), and keeps
+the newest two of each, deleting the rest: about 6 GB at most of the repository's 10 GB. With a cache, a release
+should take about 10 to 15 minutes; without one, 20 to 30. GitHub deletes caches that haven't been used for 7 days, so
+a release more than a week after the last push to `main` starts without.
 
 The app id the workflow packs with, `TrashpandaAssetBrowser`, must never change, because installed copies find their
 updates by it. Velopack's packer, `vpk`, is installed at the version of the `velopack` crate in `Cargo.lock`; the two

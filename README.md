@@ -70,5 +70,5 @@ cargo run --release
 ```
 
 [Working on it](docs/development.md) shows how the code is laid out and how it stays fast,
-[how the code fits together](docs/architecture.md) has the rules it follows, and [releasing](docs/releasing.md) takes
-one command, `npm run deploy`.
+[how the code fits together](docs/architecture.md) has the rules it follows, and [releasing](docs/releasing.md) is a
+pushed tag or a push to the `release` branch (`npm run deploy` makes the tag and pushes it).

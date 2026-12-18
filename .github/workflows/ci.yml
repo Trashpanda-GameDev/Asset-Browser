@@ -1,0 +1,92 @@
+# Checks every pull request, and every push to main, on Windows: the only system the app is made for at the
+# moment. The same checks as a release's (release.yml): the format, clippy's lints as errors, and every test.
+#
+# On main it also makes the build caches the release workflow reads, which can only use caches made on its
+# own branch or tag, or on main: the tests' (`windows`) and the release build's (`windows-release`). Only
+# main saves them, and only when the dependencies or Rust changed. The prune job then keeps the newest two
+# caches of each on main and deletes the rest: about 6 GB at most, of the 10 GB the repository has. GitHub
+# drops caches unused for 7 days on its own.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces a run still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows (format, lints and tests)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  release-build:
+    name: Windows release build (the release workflow's cache)
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+      - run: cargo build --release --locked
+
+  prune:
+    needs: [windows, release-build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # A failure here is shown, but doesn't fail the run.
+    continue-on-error: true
+    permissions:
+      # To delete caches.
+      actions: write
+    steps:
+      - name: Keep two caches of each job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' |
+            jq -s . > caches.json
+          # A job's caches share their key but for its last two parts, the hashes of Rust and of the
+          # dependencies: v0-rust-windows-Windows-x64-<rust>-<dependencies>. The newest two on main stay;
+          # older ones and any made elsewhere (other branches, tags) go.
+          jq -r '
+            def job: .key | split("-") | .[:-2] | join("-");
+            map(select(.ref == "refs/heads/main")) | group_by(job) | map(sort_by(.created_at) | reverse | .[:2])
+            | add // [] | .[] | "Keeping \(.key) (\(.size_in_bytes / 1048576 | floor) MB, \(.created_at))"
+          ' caches.json
+          jq -r '
+            def job: .key | split("-") | .[:-2] | join("-");
+            (map(select(.ref == "refs/heads/main")) | group_by(job) | map(sort_by(.created_at) | reverse | .[2:])
+              | add // []) + map(select(.ref != "refs/heads/main"))
+            | .[] | "\(.id) \(.key) \(.ref)"
+          ' caches.json |
+            while read -r id key ref; do
+              echo "Deleting $key ($ref)"
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" > /dev/null ||
+                echo "::warning::Couldn't delete the cache $key ($ref)."
+            done

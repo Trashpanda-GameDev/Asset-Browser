@@ -48,7 +48,7 @@ exception the code no longer needs fails the test, so the list only shrinks.
 
 ## Rules for code
 
-Checked by clippy (`clippy.toml`, and `[lints]` in `Cargo.toml`), with warnings as errors in the release workflow:
+Checked by clippy (`clippy.toml`, and `[lints]` in `Cargo.toml`), with warnings as errors on every pull request (`ci.yml`) and release:
 
 - A function does one thing: at most 60 lines of code, a cognitive complexity of at most 15, and at most 5
   parameters (more go in an args struct, like `InspectorArgs`). A longer function becomes named steps.

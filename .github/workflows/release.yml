@@ -1,39 +1,35 @@
-# Tests and publishes a release of the Windows app. It's the only workflow, and it publishes a version that
-# has no release yet, tagged v<the version in Cargo.toml>, from any of these:
-#   - a push of that tag (`git tag v0.2.1`, then `git push origin v0.2.1`); the tag has to match Cargo.toml;
-#   - a push to the `release` branch (`git push origin main:release`), which makes the tag on that commit;
-#   - a push to main that brings the version: the "Release 0.2.1" commit that `npm run deploy` on main
-#     (scripts/deploy.mjs) pushes with its tag, or the merge of a pull request made by
-#     `npm run deploy -- --branch` (from a chat with Claude, say), which makes the tag on the merge.
-# A push to `try-release`, or running it by hand (Actions > Release > Run workflow, on any branch),
-# tests, builds and packs without publishing, and keeps the files as the run's artifact.
+# Tests and publishes a release of the Windows app, as a GitHub release tagged v<the version in Cargo.toml>.
+# Either push that tag, or push the commit to the `release` branch (the release then makes the tag on it):
 #
-# Whichever way, the commit released has
+#   git tag v0.2.1 && git push origin v0.2.1      or      git push origin main:release
+#
+# `npm run deploy` on main (scripts/deploy.mjs) does the first: it makes the release commit, tags it and pushes
+# both. Where nothing can be pushed but pull requests can be merged (a chat with Claude, say), merging `main` into
+# `release` by a pull request is a push to `release` too. Running the workflow by hand (Actions > Release > Run
+# workflow, on any branch), or pushing to `try-release`, tests, builds and packs without publishing, and keeps the
+# files as the run's artifact.
+#
+# The commit released has
 #   1. "## <version> – <date>" in CHANGELOG.md, renamed from "## Unreleased" ("## 0.2.1 – 13 Oct 2026"):
 #      those are the release's notes, and what the app shows as "What's new";
 #   2. the version in Cargo.toml and Cargo.lock (the build below is --locked).
-# `npm run deploy` makes both; by hand, change the three files and commit them.
-#
-# A version that's out already isn't published again: a push to main without a new version (most merges)
-# stops at the first job, and so does the tag's run after `npm run deploy`, whose push to main is released
-# first (runs take turns). A push of the tag or to `release` with such a version fails, to say so.
+# `npm run deploy` makes both; by hand, change the three files and commit them. A version that's out already,
+# or a tag that doesn't match Cargo.toml, fails the run before anything is built.
 #
 # The tests run on Windows: for now it's the only system the app is made for (macOS and Linux aren't
 # supported, so they aren't tested either), and a failure stops the release before anything is
 # published. Then Velopack packs the build into a setup program, a portable zip, and the update
 # package that the copies already out there download (src/updates.rs).
 #
-# Only releases from main save the build caches: a run can only use caches made on its own branch or tag,
-# or on main, so a cache made for a tag or `release` would never be used by the next run; made on main, it
-# is. And only when the dependencies or Rust changed (the app's version isn't part of the key). After each
-# release, the prune job keeps the newest two caches of each job on main and deletes the rest: about 6 GB
-# at most, of the 10 GB the repository has. GitHub drops caches unused for 7 days on its own.
+# A run can only use caches made on its own branch or tag, or on main, so the build caches are made on main by
+# the CI workflow (ci.yml), under keys shared with the jobs here, which only read them: the tests' and the
+# release build's.
 name: Release
 
 on:
   push:
-    branches: [main, release, try-release]
     tags: ["v*"]
+    branches: [release, try-release]
   workflow_dispatch:
 
 permissions:
@@ -56,11 +52,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
-      release: ${{ steps.version.outputs.release }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-      - name: Version, and whether this run publishes it
+      - name: Version (a tag must match it), and not released already
         id: version
         shell: bash
         env:
@@ -70,56 +65,44 @@ jobs:
           tag="v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          # release: test, build and pack; publish: and publish it.
-          decide() {
-            echo "release=$1" >> "$GITHUB_OUTPUT"
-            echo "publish=$2" >> "$GITHUB_OUTPUT"
-            echo "$3"
-          }
-          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" == refs/heads/try-release ]]; then
-            decide true false "Asset Browser $version: tested, built and packed, not published."
-            exit 0
-          fi
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
             echo "::error::The tag ${GITHUB_REF#refs/tags/} doesn't match the version in Cargo.toml ($version)."
             exit 1
           fi
+          if [[ "$GITHUB_REF" != refs/tags/* && "$GITHUB_REF" != refs/heads/release ]]; then
+            echo "Asset Browser $version: tested, built and packed, not published."
+            exit 0
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then
+            echo "::error::Asset Browser $version is out already: raise the version in Cargo.toml first."
+            exit 1
+          fi
           # The commit an annotated tag points at is its "^{}" line; a lightweight tag has only its own.
           tagged=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then
-            if [[ "$GITHUB_REF" == refs/heads/main || "$tagged" == "$GITHUB_SHA" ]]; then
-              decide false false "Asset Browser $version is out already: nothing to publish."
-              exit 0
-            fi
-            echo "::error::Asset Browser $version is out already. Raise the version in Cargo.toml first."
-            exit 1
-          fi
           if [[ -n "$tagged" && "$tagged" != "$GITHUB_SHA" ]]; then
-            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-              decide false false "$tag is on another commit, $tagged, and isn't released: this push isn't its release."
-              exit 0
-            fi
-            echo "::error::$tag is on another commit, $tagged. Release that commit, or delete the tag first."
+            echo "::error::$tag is on another commit, $tagged, with no release: release that, or delete the tag first."
             exit 1
           fi
-          if [[ -z "$tagged" ]]; then
-            decide true true "Asset Browser $version: released from this commit, which gets $tag."
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          if [[ -n "$tagged" ]]; then
+            echo "Asset Browser $version: released from this commit, tagged $tag."
           else
-            decide true true "Asset Browser $version: released from this commit, tagged $tag."
+            echo "Asset Browser $version: released from this commit, which gets $tag."
           fi
 
   test:
     needs: version
-    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # The CI workflow's cache, from main (ci.yml).
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' }}
+          shared-key: windows
+          save-if: false
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
@@ -167,9 +150,11 @@ jobs:
           cat release-notes.md
 
       - uses: dtolnay/rust-toolchain@stable
+      # The CI workflow's cache, from main (ci.yml).
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' }}
+          shared-key: windows-release
+          save-if: false
       - name: Build
         env:
           # The key feedback is sent to GitHub's issues with (build.rs, src/feedback.rs). Without
@@ -205,8 +190,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          # A release from `release` or a merged pull request has no tag yet: it goes on the commit this
-          # run built, not on wherever the branch is by the time the release is made.
+          # A release from `release` has no tag yet: it goes on the commit this run built, not on
+          # wherever the branch is by the time the release is made.
           if [[ -z "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
             echo "Tagged $TAG on $GITHUB_SHA."
@@ -221,39 +206,3 @@ jobs:
         with:
           name: asset-browser-${{ steps.version.outputs.version }}
           path: target/velopack
-
-  prune:
-    needs: [version, test, windows]
-    if: needs.version.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    # The release is out by now: a failure here is shown, but doesn't fail the run.
-    continue-on-error: true
-    permissions:
-      # To delete caches.
-      actions: write
-    steps:
-      - name: Keep two caches of each job
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' |
-            jq -s . > caches.json
-          # A job's caches share their key but for its last two parts, the hashes of Rust and of the
-          # dependencies: v0-rust-test-Windows-x64-<rust>-<dependencies>. The newest two on main stay;
-          # older ones and any made elsewhere (tags, before releases ran on main) go.
-          jq -r '
-            def job: .key | split("-") | .[:-2] | join("-");
-            map(select(.ref == "refs/heads/main")) | group_by(job) | map(sort_by(.created_at) | reverse | .[:2])
-            | add // [] | .[] | "Keeping \(.key) (\(.size_in_bytes / 1048576 | floor) MB, \(.created_at))"
-          ' caches.json
-          jq -r '
-            def job: .key | split("-") | .[:-2] | join("-");
-            (map(select(.ref == "refs/heads/main")) | group_by(job) | map(sort_by(.created_at) | reverse | .[2:])
-              | add // []) + map(select(.ref != "refs/heads/main"))
-            | .[] | "\(.id) \(.key) \(.ref)"
-          ' caches.json |
-            while read -r id key ref; do
-              echo "Deleting $key ($ref)"
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" > /dev/null ||
-                echo "::warning::Couldn't delete the cache $key ($ref)."
-            done
