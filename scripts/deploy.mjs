@@ -6,8 +6,12 @@
 // release workflow (.github/workflows/release.yml), which tests on Windows, then builds
 // and publishes the setup program, the portable zip and the update that installed copies download.
 //
+// With --branch, it makes the same release commit on the branch you're on instead, and pushes only that
+// branch, with no tag: merged into main by a pull request, it's released just the same, and the workflow
+// makes the tag. That's for releasing where main can't be pushed to, as from a chat with Claude.
+//
 // Nothing changes until everything has been checked and you've said yes, and if GitHub turns the push
-// down, main is put back as it was. Needs Node.js 18 or later, Git and Cargo; nothing to install.
+// down, the branch is put back as it was. Needs Node.js 18 or later, Git and Cargo; nothing to install.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +22,8 @@ npm run deploy -- minor        0.2.0 → 0.3.0
 npm run deploy -- major        0.2.0 → 1.0.0
 npm run deploy -- 0.4.0        that version
 npm run deploy -- --dry-run    shows what it would do, and stops there
-npm run deploy -- --yes        doesn't ask first`;
+npm run deploy -- --yes        doesn't ask first
+npm run deploy -- --branch     makes the release commit on this branch, for a pull request into main`;
 
 const REMOTE = 'origin';
 const BRANCH = 'main';
@@ -58,11 +63,12 @@ function commits(n) {
 }
 
 function options(args) {
-  const chosen = { level: 'patch', yes: false, dryRun: process.env.npm_config_dry_run === 'true' };
+  const chosen = { level: 'patch', yes: false, branch: false, dryRun: process.env.npm_config_dry_run === 'true' };
   let level;
   for (const arg of args) {
     if (arg === '--dry-run' || arg === '-n') chosen.dryRun = true;
     else if (arg === '--yes' || arg === '-y') chosen.yes = true;
+    else if (arg === '--branch' || arg === '-b') chosen.branch = true;
     else if (arg === '--help' || arg === '-h') throw new Stop(USAGE);
     else if (!arg.startsWith('-') && !level) level = arg;
     else throw new Stop(`What's "${arg}"?\n\n${USAGE}`);
@@ -148,68 +154,8 @@ function webPage(remote) {
   return remote.replace(/^(https?:\/\/)[^@/]*@/, '$1').replace(/(\.git)?\/?$/, '');
 }
 
-async function deploy() {
-  const chosen = options(process.argv.slice(2));
-  process.chdir(git('rev-parse', '--show-toplevel'));
-
-  const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
-  if (branch !== BRANCH) throw new Stop(`Run this on ${BRANCH}, once ${DEV} is merged into it (this is ${branch}).`);
-  const changed = git('status', '--porcelain', '--untracked-files=no');
-  if (changed) throw new Stop(`Commit or stash these first:\n${changed}`);
-
-  console.log(`Looking at ${REMOTE}…`);
-  git('fetch', '--quiet', '--tags', REMOTE);
-  const upstream = `${REMOTE}/${BRANCH}`;
-  if (!exists(`refs/remotes/${upstream}`)) throw new Stop(`There's no ${upstream} to release from.`);
-  const ahead = count(`${upstream}..HEAD`);
-  const behind = count(`HEAD..${upstream}`);
-  if (ahead && behind) {
-    throw new Stop(`${BRANCH} and ${upstream} have both moved on. Pull first (git pull), then run this again.`);
-  }
-  // The release is made from GitHub's main, so a main that's only behind is brought up to date first, as
-  // `git pull` would. A dry run changes nothing, so it reads the files from there instead.
-  let base = 'HEAD';
-  if (behind && chosen.dryRun) base = upstream;
-  else if (behind) {
-    git('merge', '--quiet', '--ff-only', upstream);
-    console.log(`${BRANCH} was ${commits(behind)} behind ${upstream}: brought it up to date.`);
-  }
-  const read = (file) => (base === 'HEAD' ? readFileSync(file, 'utf8') : git('show', `${base}:${file}`));
-
-  const manifest = lines(read('Cargo.toml'));
-  const name = packageLine(manifest.lines, 'name').value;
-  const version = packageLine(manifest.lines, 'version');
-  const next = nextVersion(version.value, chosen.level);
-  const tag = `v${next}`;
-  if (exists(`refs/tags/${tag}`) || git('ls-remote', '--tags', REMOTE, `refs/tags/${tag}`)) {
-    throw new Stop(`There's a tag ${tag} already.`);
-  }
-  const notes = changelog(read('CHANGELOG.md'), next, today());
-  const devs = [`refs/heads/${DEV}`, `refs/remotes/${REMOTE}/${DEV}`].filter(exists);
-  const unmerged = devs.length ? count(...devs, `^${base}`) : 0;
-
-  console.log(`\nAsset Browser ${version.value} → ${next}, from ${BRANCH}.\n`);
-  console.log(`The notes under "## Unreleased" in CHANGELOG.md, which becomes "${notes.heading}":\n`);
-  console.log(`${notes.notes.replace(/^/gm, '  ')}\n`);
-  console.log(
-    `It commits that, with the version in Cargo.toml and Cargo.lock, as "Release ${next}" on ${BRANCH}, tags it\n` +
-      `${tag} and pushes both to ${REMOTE}, which starts the release.`,
-  );
-  if (ahead) console.log(`${BRANCH} has ${commits(ahead)} that ${upstream} doesn't, pushed with it.`);
-  if (behind && chosen.dryRun) {
-    console.log(`${BRANCH} is ${commits(behind)} behind ${upstream}: it'd be brought up to date first.`);
-  }
-  if (unmerged) console.log(`\n${DEV} has ${commits(unmerged)} that ${BRANCH} doesn't, which won't be in this release.`);
-  if (chosen.dryRun) {
-    console.log('\nThat was a dry run: nothing changed.');
-    return;
-  }
-  if (!chosen.yes && !/^y(es)?$/i.test((await ask(`\nRelease ${next}? [y/N] `)).trim())) {
-    console.log('Nothing released.');
-    return;
-  }
-
-  const before = git('rev-parse', 'HEAD');
+/** Commits the release on the branch: the renamed notes, and the version in Cargo.toml and Cargo.lock. */
+function commitRelease(name, next, notes, manifest, version) {
   try {
     writeFileSync('CHANGELOG.md', notes.text);
     manifest.lines[version.at] = manifest.lines[version.at].replace(/"[^"]*"/, `"${next}"`);
@@ -228,6 +174,125 @@ async function deploy() {
   } catch (error) {
     git('restore', '--source=HEAD', '--staged', '--worktree', '--', ...FILES);
     throw error;
+  }
+}
+
+/** On main: it's released from GitHub's main, so a main that's only behind is brought up to date first,
+ * as `git pull` would. A dry run changes nothing, so it reads the files from there instead. */
+function onMain(chosen) {
+  const upstream = `${REMOTE}/${BRANCH}`;
+  if (!exists(`refs/remotes/${upstream}`)) throw new Stop(`There's no ${upstream} to release from.`);
+  const ahead = count(`${upstream}..HEAD`);
+  const behind = count(`HEAD..${upstream}`);
+  if (ahead && behind) {
+    throw new Stop(`${BRANCH} and ${upstream} have both moved on. Pull first (git pull), then run this again.`);
+  }
+  let base = 'HEAD';
+  if (behind && chosen.dryRun) base = upstream;
+  else if (behind) {
+    git('merge', '--quiet', '--ff-only', upstream);
+    console.log(`${BRANCH} was ${commits(behind)} behind ${upstream}: brought it up to date.`);
+  }
+  // Only a dry run is still behind: it says it'd be brought up to date.
+  return { base, ahead, behind: base === 'HEAD' ? 0 : behind };
+}
+
+/** On a branch of its own: it has to have all of GitHub's main, so the pull request merges as it is, and
+ * all of its own branch on GitHub, which the push mustn't overwrite. */
+function onBranch(branch) {
+  const main = `${REMOTE}/${BRANCH}`;
+  if (!exists(`refs/remotes/${main}`)) throw new Stop(`There's no ${main} to release into.`);
+  const missing = count(`HEAD..${main}`);
+  if (missing) {
+    throw new Stop(`${branch} hasn't got ${commits(missing)} of ${main}. Merge it in first (git merge ${main}).`);
+  }
+  const upstream = `${REMOTE}/${branch}`;
+  const known = exists(`refs/remotes/${upstream}`);
+  const behind = known ? count(`HEAD..${upstream}`) : 0;
+  if (behind) throw new Stop(`${upstream} has ${commits(behind)} that ${branch} doesn't. Pull first, then run this again.`);
+  return { base: 'HEAD', ahead: known ? count(`${upstream}..HEAD`) : 0, behind: 0 };
+}
+
+/** Pushes the branch with its release commit, without a tag; if GitHub turns it down, the branch is put
+ * back as it was. */
+function pushBranch(branch, before, next) {
+  try {
+    run('git', 'push', REMOTE, `HEAD:refs/heads/${branch}`);
+  } catch {
+    git('reset', '--quiet', '--keep', before);
+    throw new Stop(`The push didn't go through (see above), so ${branch} is back as it was.`);
+  }
+  console.log(`\nPushed ${branch} with "Release ${next}". Open a pull request from it into ${BRANCH}, and merge it`);
+  console.log(`with a merge commit: the release workflow then tests it on Windows, tags the merge v${next}, and`);
+  console.log(`builds and publishes it. Merge ${BRANCH} into ${DEV} afterwards, so the renamed notes are there too.`);
+}
+
+async function deploy() {
+  const chosen = options(process.argv.slice(2));
+  process.chdir(git('rev-parse', '--show-toplevel'));
+
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
+  if (chosen.branch && (branch === BRANCH || branch === 'HEAD')) {
+    throw new Stop(`--branch makes the release on a branch of its own, for a pull request into ${BRANCH} (this is ${branch}).`);
+  }
+  if (!chosen.branch && branch !== BRANCH) {
+    throw new Stop(`Run this on ${BRANCH}, once ${DEV} is merged into it (this is ${branch}), or with --branch.`);
+  }
+  const changed = git('status', '--porcelain', '--untracked-files=no');
+  if (changed) throw new Stop(`Commit or stash these first:\n${changed}`);
+
+  console.log(`Looking at ${REMOTE}…`);
+  git('fetch', '--quiet', '--tags', REMOTE);
+  const { base, ahead, behind } = chosen.branch ? onBranch(branch) : onMain(chosen);
+  const read = (file) => (base === 'HEAD' ? readFileSync(file, 'utf8') : git('show', `${base}:${file}`));
+
+  const manifest = lines(read('Cargo.toml'));
+  const name = packageLine(manifest.lines, 'name').value;
+  const version = packageLine(manifest.lines, 'version');
+  const next = nextVersion(version.value, chosen.level);
+  const tag = `v${next}`;
+  if (exists(`refs/tags/${tag}`) || git('ls-remote', '--tags', REMOTE, `refs/tags/${tag}`)) {
+    throw new Stop(`There's a tag ${tag} already.`);
+  }
+  const notes = changelog(read('CHANGELOG.md'), next, today());
+  const devs = [`refs/heads/${DEV}`, `refs/remotes/${REMOTE}/${DEV}`].filter(exists);
+  const unmerged = devs.length ? count(...devs, `^${base}`) : 0;
+
+  console.log(`\nAsset Browser ${version.value} → ${next}, from ${branch}.\n`);
+  console.log(`The notes under "## Unreleased" in CHANGELOG.md, which becomes "${notes.heading}":\n`);
+  console.log(`${notes.notes.replace(/^/gm, '  ')}\n`);
+  if (chosen.branch) {
+    console.log(
+      `It commits that, with the version in Cargo.toml and Cargo.lock, as "Release ${next}" on ${branch} and pushes\n` +
+        `${branch} to ${REMOTE}, without a tag. Merging it into ${BRANCH} with a pull request starts the release.`,
+    );
+  } else {
+    console.log(
+      `It commits that, with the version in Cargo.toml and Cargo.lock, as "Release ${next}" on ${BRANCH}, tags it\n` +
+        `${tag} and pushes both to ${REMOTE}, which starts the release.`,
+    );
+  }
+  const upstream = `${REMOTE}/${branch}`;
+  if (ahead) console.log(`${branch} has ${commits(ahead)} that ${upstream} doesn't, pushed with it.`);
+  if (behind && chosen.dryRun) {
+    console.log(`${branch} is ${commits(behind)} behind ${upstream}: it'd be brought up to date first.`);
+  }
+  const from = chosen.branch ? branch : BRANCH;
+  if (unmerged) console.log(`\n${DEV} has ${commits(unmerged)} that ${from} doesn't, which won't be in this release.`);
+  if (chosen.dryRun) {
+    console.log('\nThat was a dry run: nothing changed.');
+    return;
+  }
+  if (!chosen.yes && !/^y(es)?$/i.test((await ask(`\nRelease ${next}? [y/N] `)).trim())) {
+    console.log('Nothing released.');
+    return;
+  }
+
+  const before = git('rev-parse', 'HEAD');
+  commitRelease(name, next, notes, manifest, version);
+  if (chosen.branch) {
+    pushBranch(branch, before, next);
+    return;
   }
   git('tag', '-a', tag, '-m', `Asset Browser ${next}`);
 

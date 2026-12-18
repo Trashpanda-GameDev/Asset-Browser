@@ -131,7 +131,7 @@ impl Inspector {
         let wanted = match entry.kind {
             // Every picture, small ones too: the loader also looks for sprite sheet frames in it.
             // Waits for the thumbnail so it's on screen first.
-            AssetKind::Image => previews.dimensions(entry.key).is_some(),
+            AssetKind::Image => previews.has_thumbnail(entry.key),
             // Blender files only have the preview picture Blender saved.
             AssetKind::Model => !entry.extension().eq_ignore_ascii_case("blend"),
             AssetKind::Audio => false,

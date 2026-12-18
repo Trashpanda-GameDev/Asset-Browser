@@ -7,6 +7,16 @@ Updates → What's new), and the release workflow publishes the same notes with 
 As things change, add them under a `## Unreleased` heading at the top. To release, run
 `npm run deploy` on main: it renames the heading to the version and date, as below.
 
+## 0.2.5 – 18 Dec 2026
+
+- **Sort by what's in the files:** click the Dimensions, Length, Format or Triangles header in the list, or pick
+  them from the order menu in Images, Sounds or Models, and click again to turn the order round.
+- **Filter on what's in the files** from the search box: `length<4s` for short sounds, `dim<=512x512` for small
+  pictures, `tris:1k..5k` for models in a range, `ext:png,jpg` for some extensions, `size<2mb` and more. Hover over
+  the search box for the list. Files not previewed yet are read in the background and join in as they're done.
+- Dragging assets into a folder in Explorer copies them again, instead of moving them out of your library's folders.
+- A picture's size in the list no longer goes blank after scrolling far away and back.
+
 ## 0.2.4 – 3 Nov 2026
 
 - 0.2.3 didn't go out: a step of the release stopped before publishing it. This version brings its

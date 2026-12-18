@@ -210,9 +210,9 @@ pub fn toggle_chip(ui: &mut Ui, glyph: &str, label: &str, on: &mut bool, tooltip
     if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
 }
 
-/// A rounded search box with a magnifier and a clear button. `focus` puts the cursor in it.
-/// Returns true when the text changed.
-pub fn search_field(ui: &mut Ui, text: &mut String, width: f32, focus: bool) -> bool {
+/// A rounded search box with a magnifier and a clear button. `focus` puts the cursor in it;
+/// `help` is its tooltip. Returns true when the text changed.
+pub fn search_field(ui: &mut Ui, text: &mut String, width: f32, focus: bool, help: &str) -> bool {
     let height = 30.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let id = ui.make_persistent_id("search");
@@ -239,7 +239,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, width: f32, focus: bool) -> 
         .vertical_align(egui::Align::Center)
         .desired_width(edit_rect.width())
         .min_size(vec2(edit_rect.width(), height));
-    let response = ui.put(edit_rect, edit);
+    let response = ui.put(edit_rect, edit).on_hover_text(help);
     if focus {
         response.request_focus();
     }

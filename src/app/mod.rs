@@ -171,6 +171,7 @@ impl eframe::App for BrowserApp {
         self.poll_watch(&ctx);
         self.take_dropped_folders(&ctx);
         self.previews.drain(&self.thumbs, &ctx);
+        self.refresh_measured(&ctx);
         self.poll_detail(&ctx);
         self.refresh_membership();
         if self.browsing.view_dirty {
