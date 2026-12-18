@@ -7,7 +7,7 @@ Updates → What's new), and the release workflow publishes the same notes with 
 As things change, add them under a `## Unreleased` heading at the top. To release, run
 `npm run deploy` on main: it renames the heading to the version and date, as below.
 
-## Unreleased
+## 0.2.5 – 18 Dec 2026
 
 - **Sort by what's in the files:** click the Dimensions, Length, Format or Triangles header in the list, or pick
   them from the order menu in Images, Sounds or Models, and click again to turn the order round.
