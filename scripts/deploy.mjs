@@ -2,13 +2,14 @@
 //
 // It renames "## Unreleased" in CHANGELOG.md to the version and today's date (the release's notes, and
 // what the app shows as What's new), sets the version in Cargo.toml and Cargo.lock, commits that on main
-// as "Release <version>", tags it v<version> and pushes both. That release commit on main starts the
-// release workflow (.github/workflows/release.yml), which tests on Windows, then builds
-// and publishes the setup program, the portable zip and the update that installed copies download.
+// as "Release <version>", tags it v<version> and pushes both. The tag starts the release workflow
+// (.github/workflows/release.yml), which tests on Windows, then builds and publishes the setup program,
+// the portable zip and the update that installed copies download.
 //
 // With --branch, it makes the same release commit on the branch you're on instead, and pushes only that
-// branch, with no tag: merged into main by a pull request, it's released just the same, and the workflow
-// makes the tag. That's for releasing where main can't be pushed to, as from a chat with Claude.
+// branch, with no tag. That's for releasing where main can't be pushed to, as from a chat with Claude:
+// merge it into main by a pull request, then merge main into the `release` branch (a pull request will
+// do), which starts the release, and the workflow makes the tag.
 //
 // Nothing changes until everything has been checked and you've said yes, and if GitHub turns the push
 // down, the branch is put back as it was. Needs Node.js 18 or later, Git and Cargo; nothing to install.
@@ -222,9 +223,10 @@ function pushBranch(branch, before, next) {
     git('reset', '--quiet', '--keep', before);
     throw new Stop(`The push didn't go through (see above), so ${branch} is back as it was.`);
   }
-  console.log(`\nPushed ${branch} with "Release ${next}". Open a pull request from it into ${BRANCH}, and merge it`);
-  console.log(`with a merge commit: the release workflow then tests it on Windows, tags the merge v${next}, and`);
-  console.log(`builds and publishes it. Merge ${BRANCH} into ${DEV} afterwards, so the renamed notes are there too.`);
+  console.log(`\nPushed ${branch} with "Release ${next}". Merge it into ${BRANCH} with a pull request, then start the`);
+  console.log(`release: merge ${BRANCH} into release (a pull request will do), or push the tag on the merge`);
+  console.log(`(git tag v${next} && git push ${REMOTE} v${next}). The release workflow tests it on Windows, tags it if`);
+  console.log(`it isn't, and builds and publishes it. Merge ${BRANCH} into ${DEV} afterwards, so the renamed notes are there too.`);
 }
 
 async function deploy() {
@@ -264,7 +266,8 @@ async function deploy() {
   if (chosen.branch) {
     console.log(
       `It commits that, with the version in Cargo.toml and Cargo.lock, as "Release ${next}" on ${branch} and pushes\n` +
-        `${branch} to ${REMOTE}, without a tag. Merging it into ${BRANCH} with a pull request starts the release.`,
+        `${branch} to ${REMOTE}, without a tag, for a pull request into ${BRANCH}. Merging ${BRANCH} into release then\n` +
+        `starts the release.`,
     );
   } else {
     console.log(

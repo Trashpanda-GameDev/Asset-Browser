@@ -75,7 +75,7 @@ Work goes on the `dev` branch and into `main` with a pull request; releases are 
 | `src/bin/shots/` | Screenshots of the window and the settings, to check the look; and the README's pictures and clips, of made-up assets |
 | `build.rs`, `assets/` | The app icon, and putting it with the app's name into the Windows exe (`src/main.rs` sets the window's) |
 | `.cargo/config.toml` | Links the C runtime into Windows builds, so they need no Visual C++ redistributable |
-| `.github/workflows/release.yml` | For release commits only: tests on Windows, builds and publishes the release, keeps two caches per job |
+| `.github/workflows/release.yml`, `ci.yml` | Releases (from a `v*` tag or the `release` branch; `try-release` builds without publishing), tested on Windows; and the checks on every pull request and push to `main`, which also make the build caches |
 | `scripts/deploy.mjs`, `package.json` | `npm run deploy`: the next version's commit and tag on `main`, pushed to start the release; or with `--branch`, the commit on a branch, for a pull request into `main` |
 
 The icon is `assets/icon.png` (1024 px); `assets/icon.ico` holds every size Windows uses, made from it. Where the app
