@@ -49,6 +49,31 @@ it with a merge commit: the merge brings a version that has no tag yet, so the w
 `v0.2.5`, and builds and publishes it, as for `npm run deploy`. Merge `main` into `dev` afterwards, so the renamed
 notes are there too.
 
+## Releasing with a tag or the `release` branch
+
+As in Git Raccoon, a version can also go out by pushing its tag or by pushing to the `release` branch, with the
+version and its notes in an ordinary commit:
+
+1. On `main` (or a branch that's been merged into it), rename `## Unreleased` in `CHANGELOG.md` to the version and
+   today's date (`## 0.2.6 – 18 Dec 2026`), set the version in `Cargo.toml`, run `cargo update --workspace` so
+   `Cargo.lock` has it too, and commit the three files.
+2. Push its tag, or push the commit to `release`:
+
+   ```
+   git tag v0.2.6
+   git push origin v0.2.6
+   ```
+
+   ```
+   git push origin main:release
+   ```
+
+   The tag has to match the version in `Cargo.toml`. From `release`, the workflow makes the tag on that commit itself.
+
+Both refuse a version that's out already. To try a build first, push to `try-release` (`git push origin
+main:try-release`) or run the workflow by hand: it tests, builds and packs without publishing, and keeps the files with
+the run. Merge `main` into `dev` afterwards, as after any release, so the renamed notes are there too.
+
 ## The feedback key
 
 The app's **Feedback** button sends reports as issues in this repository, with a key the release build carries. The
@@ -82,20 +107,22 @@ either:
 
 ## The workflow
 
-`.github/workflows/release.yml` is the only workflow, and it runs only for a release: a push to `main` that brings a
-version with no release yet. That's the "Release 0.2.1" commit that `npm run deploy` pushes to `main` with its tag,
-or the merge of a pull request made with `npm run deploy -- --branch`, which the workflow tags itself. Its first job
-reads the version in `Cargo.toml` and looks for its tag: none yet, or on this very commit, is a release; on an earlier
-commit, the version is out already and nothing else runs. Other pushes and pull requests run nothing (a merge that
-changes `Cargo.toml` without a new version shows as a skipped run). It tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app
+`.github/workflows/release.yml` is the only workflow. It publishes a version that has no release yet, from a push of
+its tag, a push to `release`, or a push to `main` that brings it: the "Release 0.2.1" commit that `npm run deploy`
+pushes with its tag, or the merge of a pull request made with `npm run deploy -- --branch`. Where the commit has no
+tag yet, the workflow tags it. Its first job reads the version in `Cargo.toml`, and stops the run if that version is
+out already: a push to `main` without a new version (most merges) shows as a run that stopped at its first job, and
+so does the tag's own run after `npm run deploy`, since its push to `main` is released first (runs take turns). A push
+of the tag or to `release` with a version that's out already fails, to say so, as does a tag that doesn't match
+`Cargo.toml`. A push to `try-release` tests, builds and packs without publishing. Pull requests run nothing. It tests on Windows (`cargo fmt`, `clippy` and `test`), the only system the app
 is made for at the moment, then builds the app, packs it with [Velopack](https://velopack.io) into the setup program,
 the portable zip and the update packages (with a smaller delta from the last release), and publishes them as a GitHub
-release, under the tag, with the version's notes from `CHANGELOG.md`. A failing test, or a commit without its tag,
-stops it before anything is published. To test, build and pack without publishing, run it by hand on any branch
-(**Actions**, **Release**, **Run workflow**): the files are kept with the run.
+release, under the tag, with the version's notes from `CHANGELOG.md`. A failing test, or a missing section in
+`CHANGELOG.md`, stops it before anything is published. To test, build and pack without publishing, run it by hand on
+any branch (**Actions**, **Release**, **Run workflow**) or push to `try-release`: the files are kept with the run.
 
-The builds are cached on `main`, which is why a release starts from `main`'s commit rather than from the tag: a run
-can only use caches made on its own branch or tag, or on `main`. Only releases save caches, and only when the
+The builds are cached on `main`: a run can only use caches made on its own branch or tag, or on `main`, so only
+releases from `main` save caches (releases from a tag or `release` use them but don't save), and only when the
 dependencies or Rust have changed, since the app's version isn't part of a cache's name. After each release, the
 workflow keeps the newest two caches of each job, that release's and the one before, and deletes the rest, so they
 take about 6 GB at most of the repository's 10 GB. With a cache, a release should take about 10 to 15 minutes;

@@ -1,36 +1,39 @@
-# Tests and publishes a release of the Windows app. It's the only workflow, and it runs for releases
-# only: a push to main that brings a version with no release yet. That's either
-#   - the "Release 0.2.1" commit that `npm run deploy` on main (scripts/deploy.mjs) pushes together
-#     with its tag, v0.2.1; or
-#   - the merge of a pull request with that commit, made on a branch by `npm run deploy -- --branch`
-#     (from a chat with Claude, say, which can't push to main). This run makes the tag, on the merge.
-# Either way, the release commit has
-#   1. renamed "## Unreleased" in CHANGELOG.md to the version and date ("## 0.2.1 – 13 Oct 2026"):
+# Tests and publishes a release of the Windows app. It's the only workflow, and it publishes a version that
+# has no release yet, tagged v<the version in Cargo.toml>, from any of these:
+#   - a push of that tag (`git tag v0.2.1`, then `git push origin v0.2.1`); the tag has to match Cargo.toml;
+#   - a push to the `release` branch (`git push origin main:release`), which makes the tag on that commit;
+#   - a push to main that brings the version: the "Release 0.2.1" commit that `npm run deploy` on main
+#     (scripts/deploy.mjs) pushes with its tag, or the merge of a pull request made by
+#     `npm run deploy -- --branch` (from a chat with Claude, say), which makes the tag on the merge.
+# A push to `try-release`, or running it by hand (Actions > Release > Run workflow, on any branch),
+# tests, builds and packs without publishing, and keeps the files as the run's artifact.
+#
+# Whichever way, the commit released has
+#   1. "## <version> – <date>" in CHANGELOG.md, renamed from "## Unreleased" ("## 0.2.1 – 13 Oct 2026"):
 #      those are the release's notes, and what the app shows as "What's new";
-#   2. set `version` in Cargo.toml and Cargo.lock (the build below is --locked).
-# Other pushes and pull requests run nothing: a merge that changes Cargo.toml without a new version
-# (a dependency, say) finds its version's tag on an earlier commit, and stops at the first job.
+#   2. the version in Cargo.toml and Cargo.lock (the build below is --locked).
+# `npm run deploy` makes both; by hand, change the three files and commit them.
+#
+# A version that's out already isn't published again: a push to main without a new version (most merges)
+# stops at the first job, and so does the tag's run after `npm run deploy`, whose push to main is released
+# first (runs take turns). A push of the tag or to `release` with such a version fails, to say so.
 #
 # The tests run on Windows: for now it's the only system the app is made for (macOS and Linux aren't
 # supported, so they aren't tested either), and a failure stops the release before anything is
 # published. Then Velopack packs the build into a setup program, a portable zip, and the update
-# package that the copies already out there download (src/updates.rs). Run by hand (Actions >
-# Release > Run workflow, on any branch), it tests, builds and packs without publishing, and keeps
-# the files as the run's artifact.
+# package that the copies already out there download (src/updates.rs).
 #
-# It starts from main's commit rather than the tag for the cache: a run can only use caches made on
-# its own branch or tag, or on main, so a cache made for one tag would never be used by the next
-# release; made on main, it is. Only releases save caches, and only when the dependencies or Rust
-# changed (the app's version isn't part of the key). After each release, the prune job keeps the
-# newest two caches of each job, the release's and the one before, and deletes the rest: about 6 GB
+# Only releases from main save the build caches: a run can only use caches made on its own branch or tag,
+# or on main, so a cache made for a tag or `release` would never be used by the next run; made on main, it
+# is. And only when the dependencies or Rust changed (the app's version isn't part of the key). After each
+# release, the prune job keeps the newest two caches of each job on main and deletes the rest: about 6 GB
 # at most, of the 10 GB the repository has. GitHub drops caches unused for 7 days on its own.
 name: Release
 
 on:
   push:
-    branches: [main]
-    # A release changes the version; most merges don't, so they don't even start this.
-    paths: [Cargo.toml]
+    branches: [main, release, try-release]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -54,32 +57,55 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       release: ${{ steps.version.outputs.release }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-      - name: Version, and whether it's released already
+      - name: Version, and whether this run publishes it
         id: version
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
           tag="v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
-            echo "Asset Browser $version: built and packed, not published."
-            echo "release=true" >> "$GITHUB_OUTPUT"
+          # release: test, build and pack; publish: and publish it.
+          decide() {
+            echo "release=$1" >> "$GITHUB_OUTPUT"
+            echo "publish=$2" >> "$GITHUB_OUTPUT"
+            echo "$3"
+          }
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" == refs/heads/try-release ]]; then
+            decide true false "Asset Browser $version: tested, built and packed, not published."
             exit 0
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+            echo "::error::The tag ${GITHUB_REF#refs/tags/} doesn't match the version in Cargo.toml ($version)."
+            exit 1
           fi
           # The commit an annotated tag points at is its "^{}" line; a lightweight tag has only its own.
           tagged=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then
+            if [[ "$GITHUB_REF" == refs/heads/main || "$tagged" == "$GITHUB_SHA" ]]; then
+              decide false false "Asset Browser $version is out already: nothing to publish."
+              exit 0
+            fi
+            echo "::error::Asset Browser $version is out already. Raise the version in Cargo.toml first."
+            exit 1
+          fi
+          if [[ -n "$tagged" && "$tagged" != "$GITHUB_SHA" ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              decide false false "$tag is on another commit, $tagged, and isn't released: this push isn't its release."
+              exit 0
+            fi
+            echo "::error::$tag is on another commit, $tagged. Release that commit, or delete the tag first."
+            exit 1
+          fi
           if [[ -z "$tagged" ]]; then
-            echo "Asset Browser $version has no tag yet: released from this commit, which gets $tag."
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$tagged" == "$GITHUB_SHA" ]]; then
-            echo "Asset Browser $version, tagged $tag on this commit by npm run deploy: released."
-            echo "release=true" >> "$GITHUB_OUTPUT"
+            decide true true "Asset Browser $version: released from this commit, which gets $tag."
           else
-            echo "$tag is on an earlier commit: $version is out already, and this push isn't a release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+            decide true true "Asset Browser $version: released from this commit, tagged $tag."
           fi
 
   test:
@@ -93,7 +119,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
@@ -143,7 +169,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true' }}
       - name: Build
         env:
           # The key feedback is sent to GitHub's issues with (build.rs, src/feedback.rs). Without
@@ -173,14 +199,14 @@ jobs:
             --releaseNotes release-notes.md -o target/velopack
 
       - name: Publish
-        if: github.event_name == 'push'
+        if: needs.version.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          # A release merged from a pull request has no tag yet: it goes on the commit this run built,
-          # not on wherever main is by the time the release is made.
+          # A release from `release` or a merged pull request has no tag yet: it goes on the commit this
+          # run built, not on wherever the branch is by the time the release is made.
           if [[ -z "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
             echo "Tagged $TAG on $GITHUB_SHA."
@@ -190,15 +216,15 @@ jobs:
             --releaseName "Asset Browser ${{ steps.version.outputs.version }}"
 
       - name: Keep the files
-        if: github.event_name != 'push'
+        if: needs.version.outputs.publish != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: asset-browser-${{ steps.version.outputs.version }}
           path: target/velopack
 
   prune:
-    needs: [test, windows]
-    if: github.event_name == 'push'
+    needs: [version, test, windows]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     # The release is out by now: a failure here is shown, but doesn't fail the run.
     continue-on-error: true
